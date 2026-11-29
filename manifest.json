@@ -1,0 +1,102 @@
+{
+  "manifestVersion": 2,
+  "id": "claude-style-plus-plus",
+  "name": {
+    "en": "Claude Style --",
+    "zh-CN": "Claude Style --"
+  },
+  "version": "1.0.7",
+  "description": {
+    "en": "A slim CodexHost Web theme based on Claude Style by @Solren-zhen. Includes preset palettes, fonts, the Clawd pixel crab, a conversation outline, and Claude Logo.",
+    "zh-CN": "基于 @Solren-zhen 的 Claude Style 改编，面向 CodexHost Web。保留主题预设、字体、Clawd 像素蟹和对话大纲，并整合 Claude Logo。"
+  },
+  "details": {
+    "en": "**Based on Claude Style by [@Solren-zhen](https://github.com/Solren-zhen).** [View the original project](https://github.com/Solren-zhen/codexhost-claude-style).\n\nChoose from six palettes or keep the host colors. The pixel crab sits to the left of the composer controls; the crab and outline hide while Settings is open. This edition removes the timer capsule and custom color controls, and includes Claude Logo while preserving the native sidebar controls.\n\nUse on its own, without Claude Style or Claude Logo. This community fork is not affiliated with or endorsed by Anthropic, CodexHost, or the upstream authors.",
+    "zh-CN": "**基于 [@Solren-zhen](https://github.com/Solren-zhen) 的 Claude Style 改编。** [查看上游项目](https://github.com/Solren-zhen/codexhost-claude-style)。\n\n面向 CodexHost Web：可选六套主题预设或沿用宿主配色；像素蟹左移给输入框控件让位，打开设置时像素蟹和大纲暂时隐藏。本版移除计时胶囊和自定义配色入口，整合 Claude Logo，并保留原生侧栏操作。\n\n请单独启用，不要与原 Claude Style 或 Claude Logo 同时启用。本扩展独立维护，未获 Anthropic、CodexHost 或上游作者背书。"
+  },
+  "author": "hhucz (community fork)",
+  "categories": [
+    "appearance",
+    "interface"
+  ],
+  "slots": [
+    "appearance.theme"
+  ],
+  "icon": "assets/icon.png",
+  "screenshots": [
+    "assets/preview-light.png",
+    "assets/preview-dark.png"
+  ],
+  "settingsSchema": [
+    {
+      "key": "themePreset",
+      "type": "select",
+      "label": { "en": "Theme preset", "zh-CN": "配色预设" },
+      "default": "claude",
+      "options": [
+        { "value": "claude", "label": { "en": "Claude", "zh-CN": "Claude 编辑白/墨黑" } },
+        { "value": "deepseek", "label": { "en": "DeepSeek Cobalt", "zh-CN": "DeepSeek 钴蓝" } },
+        { "value": "parchment", "label": { "en": "Parchment", "zh-CN": "复古羊皮纸" } },
+        { "value": "forest", "label": { "en": "Forest", "zh-CN": "苔原森林" } },
+        { "value": "dusk", "label": { "en": "Dusk", "zh-CN": "暮色星澜" } },
+        { "value": "rose", "label": { "en": "Rose", "zh-CN": "玫瑰编辑" } },
+        { "value": "off", "label": { "en": "Host Native", "zh-CN": "宿主原生" } }
+      ]
+    },
+    {
+      "key": "mascotChatter",
+      "type": "boolean",
+      "label": { "en": "Pet thought bubbles", "zh-CN": "小宠物状态气泡" },
+      "default": true
+    },
+    {
+      "key": "typography",
+      "type": "select",
+      "label": { "en": "Typography", "zh-CN": "字体排版" },
+      "default": "editorial",
+      "options": [
+        { "value": "editorial", "label": { "en": "Editorial Serif Headings", "zh-CN": "编辑风衬线标题" } },
+        { "value": "serif", "label": { "en": "Full Serif", "zh-CN": "全衬线阅读" } },
+        { "value": "mono", "label": { "en": "Technical Mono", "zh-CN": "等宽字体" } },
+        { "value": "system", "label": { "en": "Host Default", "zh-CN": "跟随宿主默认" } }
+      ]
+    },
+    {
+      "key": "navigatorRail",
+      "type": "boolean",
+      "label": { "en": "Message navigator rail", "zh-CN": "右侧对话大纲导览栏" },
+      "default": true
+    },
+    {
+      "key": "soundCue",
+      "type": "select",
+      "label": { "en": "Completion sound cue", "zh-CN": "完成提示音" },
+      "default": "soft",
+      "options": [
+        { "value": "off", "label": { "en": "Off", "zh-CN": "关闭" } },
+        { "value": "soft", "label": { "en": "Soft Chime", "zh-CN": "轻柔风铃" } },
+        { "value": "clear", "label": { "en": "Clear Ping", "zh-CN": "清脆提示" } }
+      ]
+    },
+    {
+      "key": "reduceMotion",
+      "type": "boolean",
+      "label": { "en": "Reduce animations", "zh-CN": "减弱动画效果" },
+      "default": false
+    }
+  ],
+  "page": {
+    "apiVersion": 1,
+    "entry": "page/index.mjs",
+    "style": "page/style.css",
+    "title": {
+      "en": "Claude Style -- Studio",
+      "zh-CN": "Claude Style -- 工作台"
+    }
+  },
+  "web": {
+    "apiVersion": 1,
+    "entry": "web/index.mjs",
+    "style": "web/style.css"
+  }
+}
