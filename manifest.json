@@ -5,7 +5,7 @@
     "en": "Claude Style --",
     "zh-CN": "Claude Style --"
   },
-  "version": "1.0.7",
+  "version": "1.0.8",
   "description": {
     "en": "A slim CodexHost Web theme based on Claude Style by @Solren-zhen. Includes preset palettes, fonts, the Clawd pixel crab, a conversation outline, and Claude Logo.",
     "zh-CN": "基于 @Solren-zhen 的 Claude Style 改编，面向 CodexHost Web。保留主题预设、字体、Clawd 像素蟹和对话大纲，并整合 Claude Logo。"

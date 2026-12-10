@@ -41,7 +41,7 @@ export async function runBrowserHarness() {
           </button>
         </span>
         <button id="toggle" class="test_toggle" type="button" aria-label="收起侧边栏" aria-keyshortcuts="Control+Alt+B">
-          <svg class="test_panelIcon" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"></rect></svg>
+          <svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"></rect></svg>
         </button>
         </div>
       </div>
@@ -51,7 +51,7 @@ export async function runBrowserHarness() {
           <div id="phone-drawer-sidebar" data-cx-region="sidebar">
             <svg id="phone-drawer-mark" data-codexhost-mark="otter" width="24" height="24" viewBox="0 0 24 24" aria-label="CodexHost"><circle cx="12" cy="12" r="10"></circle></svg>
             <button id="phone-drawer-toggle" class="test_toggle" type="button" aria-label="收起侧边栏">
-              <svg class="test_panelIcon" width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"></rect></svg>
+              <svg width="16" height="16" viewBox="0 0 16 16"><rect x="2" y="2" width="12" height="12"></rect></svg>
             </button>
           </div>
         </div>
@@ -80,7 +80,7 @@ export async function runBrowserHarness() {
   const sidebarMark = document.querySelector(".test_brandMark [data-codexhost-mark]");
   const wordmark = document.querySelector("#sidebar [data-codexhost-wordmark]");
   const heroMark = document.querySelector("#hero [data-codexhost-mark]");
-  const panelIcon = document.querySelector(".test_panelIcon");
+  const panelIcon = document.querySelector("#toggle > svg");
   const expandedBrand = document.querySelector("#expanded-brand");
   const newSession = document.querySelector("#new-session");
   const toggle = document.querySelector("#toggle");
@@ -93,13 +93,6 @@ export async function runBrowserHarness() {
     toggle.setAttribute("aria-label", collapsed ? "打开侧边栏" : "收起侧边栏");
     sidebar.classList.toggle("test_collapsed", collapsed);
     expandedBrand.hidden = collapsed;
-    toggle.querySelector(".test_railMark")?.remove();
-    if (collapsed) {
-      const rail = document.createElement("span");
-      rail.className = "test_railMark";
-      rail.innerHTML = '<svg data-codexhost-mark="otter" width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle></svg>';
-      toggle.append(rail);
-    }
   });
   newSession.addEventListener("click", () => { newSessionClicks += 1; });
 
@@ -236,11 +229,12 @@ export async function runBrowserHarness() {
     assert(backgrounds() === presetBackgrounds, "Legacy color overrides changed the preset backgrounds");
     assert(perch.querySelector(".cs-pet-root")?.dataset.render === "sprite", "Legacy pet settings changed the pixel crab");
     assert(!perch.querySelector(".cs-pet-actions"), "An old setting restored the removed capsule");
-    await verifyRenderedSvgBackground(sidebarMark, "mark", "Expanded brand mark");
+    assert(getComputedStyle(sidebarMark).display === "none", "Separate icon beside the wordmark is still visible");
     await verifyRenderedSvgBackground(heroMark, "mark", "Hero mark");
     await verifyRenderedSvgBackground(wordmark, "wordmark", "Wordmark");
     assert(getComputedStyle(wordmark).backgroundPosition.startsWith("left") || getComputedStyle(wordmark).backgroundPosition.startsWith("0%"), "Wordmark is not left aligned");
-    assert(getComputedStyle(panelIcon).display !== "none" && getComputedStyle(panelIcon).backgroundImage === "none", "Expanded native collapse glyph was changed");
+    await verifyRenderedSvgBackground(panelIcon, "mark", "Expanded desktop toggle");
+    assert(getComputedStyle(panelIcon.firstElementChild).visibility === "hidden", "Expanded desktop toggle still shows the native glyph");
     const phoneFrame = document.querySelector("#phone-frame");
     const phoneBackdrop = document.querySelector("#phone-backdrop");
     const phoneDrawer = document.querySelector("#phone-drawer");
@@ -255,8 +249,8 @@ export async function runBrowserHarness() {
     const expectedMarkDataUrl = extractDataSvgUrl(getComputedStyle(floatingSvg).backgroundImage, "Phone floating icon baseline");
     assert(getComputedStyle(floatingChild).visibility === "hidden", "Phone floating icon native child was not hidden");
     assert(getComputedStyle(floatingButton).backgroundImage.includes("linear-gradient"), "Floating button background was overwritten");
-    await verifyRenderedSvgBackground(phoneDrawerMark, "mark", "Phone drawer mark");
-    assert(getComputedStyle(phoneDrawerPanelIcon).backgroundImage === "none", "Phone drawer non-collapsed collapse glyph background was changed");
+    assert(getComputedStyle(phoneDrawerMark).display === "none", "Separate phone drawer mark is still visible");
+    await verifyRenderedSvgBackground(phoneDrawerPanelIcon, "mark", "Phone drawer close toggle");
 
     const nodeIds = new WeakMap([[floatingButton, 1], [floatingSvg, 2], [floatingChild, 3]]);
     let leadingChildMutations = 0;
@@ -400,9 +394,9 @@ export async function runBrowserHarness() {
     );
     assert(openStats.occludedFrames >= 2 && openStats.settledFrames >= 2, `Open transition missed occluded/settled states (${JSON.stringify(openStats)})`);
     assert(
-      getComputedStyle(phoneDrawerPanelIcon).backgroundImage === "none" &&
-      getComputedStyle(phoneDrawerPanelIcon.firstElementChild).visibility === "visible",
-      "Open phone drawer non-collapsed collapse glyph should remain native"
+      getComputedStyle(phoneDrawerPanelIcon).backgroundImage !== "none" &&
+      getComputedStyle(phoneDrawerPanelIcon.firstElementChild).visibility === "hidden",
+      "Open phone drawer should show only the Claude spark on the close toggle"
     );
 
     const closeStats = await samplePhoneTransition("close");
@@ -440,21 +434,18 @@ export async function runBrowserHarness() {
     phoneFrame.dataset.sidebarHidden = "";
     await settle();
 
-    click(sidebarMark);
+    click(wordmark);
     assert(toggleClicks === 0 && newSessionClicks === 1, "Expanded Claude brand no longer creates a new session");
 
     click(toggle);
     assert(toggleClicks === 1, "Native collapse button did not run");
-    const railMark = toggle.querySelector(".test_railMark [data-codexhost-mark]");
-    assert(Boolean(railMark), "Collapsed Claude rail mark node is missing");
-    await verifyRenderedSvgBackground(railMark, "mark", "Collapsed Claude rail mark");
     assert(getComputedStyle(toggle).backgroundImage === "none", "Collapsed button background was overwritten");
     await verifyRenderedSvgBackground(panelIcon, "mark", "Collapsed panelIcon");
     assert(getComputedStyle(panelIcon.firstElementChild).visibility === "hidden", "Collapsed panelIcon children were not hidden");
 
-    click(railMark);
+    click(panelIcon);
     assert(toggleClicks === 2 && newSessionClicks === 1, "Collapsed Claude mark did not use the native open action exactly once");
-    click(sidebarMark);
+    click(wordmark);
     assert(toggleClicks === 2 && newSessionClicks === 2, "Expanded brand new-session action was not restored");
     click(heroMark);
     assert(toggleClicks === 2 && newSessionClicks === 2, "Hero mark should not invoke sidebar actions");
@@ -462,15 +453,15 @@ export async function runBrowserHarness() {
     document.body.dataset.dsDarkTheme = "";
     await settle();
     assert(getComputedStyle(wordmark).filter !== "none", "Dark-theme wordmark styling missing");
-    assert(getComputedStyle(sidebarMark).filter === "none", "Dark-theme should not invert the orange spark");
+    assert(getComputedStyle(panelIcon).filter === "none", "Dark-theme should not invert the orange spark");
     document.body.removeAttribute("data-ds-dark-theme");
 
     deactivate();
     assert(!perch.isConnected && accent() === "", "Deactivation did not remove theme and pet effects");
     stylesheet.remove();
     await settle();
-    assert(getComputedStyle(sidebarMark).backgroundImage === "none", "Disabling CSS did not restore the original mark");
-    assert(getComputedStyle(sidebarMark.firstElementChild).visibility === "visible", "Original artwork did not reappear");
+    assert(getComputedStyle(sidebarMark).display !== "none", "Disabling CSS did not restore the separate mark");
+    assert(getComputedStyle(panelIcon).backgroundImage === "none" && getComputedStyle(panelIcon.firstElementChild).visibility === "visible", "Disabling CSS did not restore the native button glyph");
     document.head.append(stylesheet);
     await settle();
 
