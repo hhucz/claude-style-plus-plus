@@ -1,4 +1,5 @@
 import { activate } from "../web/index.mjs";
+import { createAnimatedPet } from "../shared/pet.mjs";
 
 export async function runBrowserHarness() {
   const stylesheet = document.createElement("link");
@@ -199,6 +200,64 @@ export async function runBrowserHarness() {
     const placementDeadline = performance.now() + 1000;
     while (!correctlyPlaced() && performance.now() < placementDeadline) await settle();
     assert(correctlyPlaced(), "Local left-shifted pet perch was lost");
+    const composer = document.querySelector("#composer");
+    const split = document.createElement("div");
+    split.style.cssText = "display:flex;gap:10px";
+    composer.before(split);
+    const panes = [true, false].map((focused) => {
+      const pane = document.createElement("div");
+      pane.dataset.splitPane = "true";
+      pane.dataset.splitFocused = String(focused);
+      pane.style.flex = "1";
+      split.append(pane);
+      return pane;
+    });
+    const second = composer.cloneNode();
+    second.removeAttribute("id");
+    second.style.height = "48px";
+    panes[0].append(composer);
+    panes[1].append(second);
+    const busy = document.createElement("div");
+    busy.dataset.chatRunning = "true";
+    panes[0].append(busy);
+    for (const i of [0, 1, 0, 1]) {
+      panes.forEach((pane, j) => { pane.dataset.splitFocused = String(i === j); });
+      await settle();
+      const card = panes[i].firstElementChild.getBoundingClientRect();
+      assert(Math.abs(card.right - targetRight() - 133) < 2, "Pet did not follow focused split");
+      assert(perch.dataset.state === (i === 0 ? "thinking" : "idle"), "Running state leaked across splits");
+      if (i === 1) {
+        second.dispatchEvent(new Event("input", { bubbles: true }));
+        await settle();
+        assert(perch.dataset.state === "typing", "Background run masked typing in focused split");
+      }
+    }
+    panes[1].dataset.splitSession = "replacement";
+    await settle();
+    assert(perch.dataset.state === "idle", "Reused pane inherited typing from its previous conversation");
+    second.remove();
+    await settle();
+    assert(perch.dataset.hidden === "true", "Pet fell back to an inactive split");
+    split.replaceWith(composer);
+    await settle();
+    assert(perch.dataset.hidden === "false" && correctlyPlaced(), "Single-pane perch was not restored");
+
+    let available = false;
+    const recovering = createAnimatedPet({ resolveAssetUrl: path =>
+      available ? new URL(`../${path}`, import.meta.url).href : null });
+    document.body.append(recovering.el);
+    try {
+      await settle();
+      assert(!recovering.el.querySelector("svg") && getComputedStyle(recovering.el).visibility === "hidden",
+        "Unavailable assets displayed a substitute pet");
+      available = true;
+      recovering.update({});
+      await settle();
+      assert(recovering.el.dataset.render === "sprite", "Pixel pet did not recover after assets became available");
+    } finally {
+      recovering.destroy();
+      recovering.el.remove();
+    }
     const rail = document.querySelector(".cs-nav-rail");
     assert(getComputedStyle(rail).display === "flex", "The turn outline is missing before Settings opens");
     const settingsButton = document.querySelector("#settings");

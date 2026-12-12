@@ -239,6 +239,10 @@ export function startHostCompanion(config) {
   let settings = normalizeSettings(DEFAULT_SETTINGS);
   let activeMarks = new Set();
   let quipIdx = 0;
+  const splitPane = '[data-split-pane="true"]';
+  let activeScope = null;
+  let activeSession;
+  let typingScope = null;
   let typingUntil = 0;
   let lastActivityAt = Date.now();
   let prevRunning = false;
@@ -344,11 +348,11 @@ export function startHostCompanion(config) {
     });
   }
 
-  function findVisibleComposer() {
+  function findVisibleComposer(scope) {
     if (isOverlayBlockingChat()) return null;
     const selectors = ["[data-composer-card]", "[data-composer-dock]", "[data-composer-input]"];
     for (const sel of selectors) {
-      const nodes = doc.querySelectorAll(sel);
+      const nodes = scope.querySelectorAll(sel);
       for (const el of nodes) {
         if (el.closest("[hidden], [aria-hidden='true']")) continue;
         const rect = el.getBoundingClientRect();
@@ -495,8 +499,24 @@ export function startHostCompanion(config) {
 
   function updatePetPlacementAndState() {
     lastLocale = doc.documentElement?.lang || navigator.language || "en";
-    const info = typeof detectState === "function" ? detectState(doc) : { running: false, conducting: false, approval: false, error: false };
+    const scope = doc.querySelector(`${splitPane}[data-split-focused="true"]`) ??
+      (doc.querySelector(splitPane) ? null : doc);
+    const session = scope?.dataset?.splitSession;
     const now = Date.now();
+    if (scope !== activeScope || session !== activeSession) {
+      if (scope === activeScope || typingScope !== scope) typingScope = null;
+      activeScope = scope;
+      activeSession = session;
+      prevRunning = false;
+      happyUntil = 0;
+      lastApprovalNotifyAt = 0;
+      lastActivityAt = now;
+    }
+    if (!scope) {
+      perch.setAttribute("data-hidden", "true");
+      return;
+    }
+    const info = detectState(scope);
 
     if (info.approval && now - lastApprovalNotifyAt > 12000) {
       lastApprovalNotifyAt = now;
@@ -518,13 +538,13 @@ export function startHostCompanion(config) {
     else if (info.conducting) nextState = "conducting";
     else if (info.running) nextState = "thinking";
     else if (now < happyUntil) nextState = "happy";
-    else if (now < typingUntil) nextState = "typing";
+    else if (typingScope === scope && now < typingUntil) nextState = "typing";
     else if (now - lastActivityAt > 75000) nextState = "sleeping";
 
     pet.update({ state: nextState, locale: lastLocale });
     perch.setAttribute("data-state", nextState);
 
-    const composer = findVisibleComposer();
+    const composer = findVisibleComposer(scope);
     if (!composer) {
       perch.setAttribute("data-hidden", "true");
     } else {
@@ -533,8 +553,7 @@ export function startHostCompanion(config) {
       const perchW = perch.offsetWidth || 96;
       const perchH = perch.offsetHeight || 44;
       const left = Math.min(Math.max(12, r.right - perchW - 133), window.innerWidth - perchW - 12);
-      const feetLift = pet.el.getAttribute("data-render") === "sprite" ? 4 : 6;
-      const top = Math.max(8, r.top - perchH + feetLift);
+      const top = Math.max(8, r.top - perchH + 4);
       perch.style.setProperty("--cs-perch-x", `${Math.round(left)}px`);
       perch.style.setProperty("--cs-perch-y", `${Math.round(top)}px`);
     }
@@ -578,6 +597,7 @@ export function startHostCompanion(config) {
       target instanceof Element &&
       (target.matches("textarea, input, [contenteditable='true']") || target.closest("[data-codex-composer], [data-composer-input], [data-composer-card]"))
     ) {
+      typingScope = target.closest(splitPane) ?? doc;
       typingUntil = Date.now() + 1800;
       scheduleRefresh();
     }
@@ -601,7 +621,7 @@ export function startHostCompanion(config) {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-theme", "data-ds-dark-theme", "class", "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden", "aria-modal", "hidden"],
+      attributeFilter: ["data-split-focused", "data-split-session", "data-theme", "data-ds-dark-theme", "class", "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden", "aria-modal", "hidden"],
     });
   }
   const tickInterval = setInterval(() => {
@@ -645,7 +665,10 @@ export function startHostCompanion(config) {
   return {
     refresh: scheduleRefresh,
     setExternalState(patch) {
-      if (patch?.typing) typingUntil = Date.now() + 1800;
+      if (patch?.typing) {
+        typingScope = activeScope;
+        typingUntil = Date.now() + 1800;
+      }
       scheduleRefresh();
     },
   };
