@@ -1,4 +1,4 @@
-# Claude Style -- 1.0.9
+# Claude Style -- 1.0.10
 
 **Claude Style --** 是面向 **CodexHost Web（CH Web）** 的非官方精简版。保留六套主题预设、字体、像素蟹、对话大纲与提示音，并整合 Claude Logo。配色跟随主题预设，也可以沿用宿主配色。
 
