@@ -271,6 +271,7 @@ export function createAnimatedPet(options = {}) {
   let activeAnim = null;
   let activeSheetKey = null;
   let renderSeq = 0;
+  let pendingKey = null;
   let destroyed = false;
   let recentClickTimes = [];
 
@@ -309,10 +310,9 @@ export function createAnimatedPet(options = {}) {
   }
 
   async function getSheetUrls(key) {
-    const body = await resolveUrl(`assets/mascot/crab/${key}.png`);
-    if (!body) return null;
-    const ink = await resolveUrl(`assets/mascot/crab/${key}-ink.png`);
-    return { body, ink };
+    const base = `assets/mascot/crab/${key}`;
+    const [body, ink] = await Promise.all([resolveUrl(`${base}.png`), resolveUrl(`${base}-ink.png`)]);
+    return body ? { body, ink } : null;
   }
 
   function frameTransform(sheet, frame) {
@@ -408,6 +408,8 @@ export function createAnimatedPet(options = {}) {
       return;
     }
 
+    if (pendingKey === key) return;
+    pendingKey = key;
     const seq = ++renderSeq;
     getSheetUrls(key)
       .then((urls) => {
@@ -425,6 +427,8 @@ export function createAnimatedPet(options = {}) {
             if (extraKey === key) extraKey = null;
           }
         });
+      }).finally(() => {
+        if (seq === renderSeq) pendingKey = null;
       });
   }
 

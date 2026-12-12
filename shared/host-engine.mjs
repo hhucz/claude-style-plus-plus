@@ -251,8 +251,10 @@ export function startHostCompanion(config) {
   let activeTurnIndex = 0;
   let cachedTurns = [];
   let lastTurnsSignature = "";
+  let turnsDirty = true;
   let lastPaletteSignature = "";
   let rafId = null;
+  let petLocale;
   let lastLocale = doc.documentElement?.lang || navigator.language || "en";
 
   const styleEl = doc.createElement("style");
@@ -349,7 +351,6 @@ export function startHostCompanion(config) {
   }
 
   function findVisibleComposer(scope) {
-    if (isOverlayBlockingChat()) return null;
     const selectors = ["[data-composer-card]", "[data-composer-dock]", "[data-composer-input]"];
     for (const sel of selectors) {
       const nodes = scope.querySelectorAll(sel);
@@ -372,26 +373,20 @@ export function startHostCompanion(config) {
   function scrollToTurn(index) {
     if (cachedTurns.length === 0) return;
     const clamped = Math.max(0, Math.min(cachedTurns.length - 1, index));
-    activeTurnIndex = clamped;
-    updateTurnHighlights();
+    selectTurn(clamped);
     cachedTurns[clamped].el.scrollIntoView({
       behavior: settings.reduceMotion ? "auto" : "smooth",
       block: "start",
     });
   }
 
-  function updateTurnHighlights() {
-    for (let i = 0; i < navTicks.children.length; i += 1) {
-      const tick = navTicks.children[i];
-      if (i === activeTurnIndex) tick.setAttribute("data-active", "true");
-      else tick.removeAttribute("data-active");
-    }
-    // Offset 1 for drawer header element
-    for (let i = 1; i < navDrawer.children.length; i += 1) {
-      const item = navDrawer.children[i];
-      if (i - 1 === activeTurnIndex) item.setAttribute("data-active", "true");
-      else item.removeAttribute("data-active");
-    }
+  function selectTurn(index) {
+    if (index === activeTurnIndex) return;
+    navTicks.children[activeTurnIndex]?.removeAttribute("data-active");
+    navDrawer.children[activeTurnIndex + 1]?.removeAttribute("data-active");
+    activeTurnIndex = index;
+    navTicks.children[index]?.setAttribute("data-active", "true");
+    navDrawer.children[index + 1]?.setAttribute("data-active", "true");
   }
 
   function isOverlayBlockingChat() {
@@ -413,15 +408,18 @@ export function startHostCompanion(config) {
     return false;
   }
 
-  function syncNavigatorRail() {
-    if (!settings.navigatorRail || isOverlayBlockingChat()) {
+  function syncNavigatorRail(blocked) {
+    if (!settings.navigatorRail || blocked) {
       navRail.style.display = "none";
       cachedTurns = [];
+      turnsDirty = true;
       lastTurnsSignature = "";
       return;
     }
-    const turns = collectConversationTurns(doc);
-    cachedTurns = turns;
+    const refreshList = turnsDirty;
+    if (refreshList) cachedTurns = collectConversationTurns(doc);
+    turnsDirty = false;
+    const turns = cachedTurns;
     if (turns.length === 0) {
       navRail.style.display = "none";
       lastTurnsSignature = "";
@@ -431,18 +429,19 @@ export function startHostCompanion(config) {
 
     const midY = window.innerHeight * 0.38;
     let bestIdx = turns.length - 1;
-    for (let i = 0; i < turns.length; i += 1) {
+    for (let i = turns.length - 1; i >= 0; i -= 1) {
       const r = turns[i].el.getBoundingClientRect();
-      if (r.top <= midY && r.bottom >= 0) bestIdx = i;
+      if (r.top <= midY && r.bottom >= 0) {
+        bestIdx = i;
+        break;
+      }
     }
-    activeTurnIndex = bestIdx;
+    selectTurn(bestIdx);
+    if (!refreshList) return;
 
     const isZh = lastLocale.toLowerCase().startsWith("zh");
     const sig = `${isZh ? "zh" : "en"}|${turns.map((t) => t.preview).join("\0")}`;
-    if (sig === lastTurnsSignature) {
-      updateTurnHighlights();
-      return;
-    }
+    if (sig === lastTurnsSignature) return;
     lastTurnsSignature = sig;
 
     navTicks.replaceChildren();
@@ -497,7 +496,7 @@ export function startHostCompanion(config) {
     });
   }
 
-  function updatePetPlacementAndState() {
+  function updatePetPlacementAndState(blocked) {
     lastLocale = doc.documentElement?.lang || navigator.language || "en";
     const scope = doc.querySelector(`${splitPane}[data-split-focused="true"]`) ??
       (doc.querySelector(splitPane) ? null : doc);
@@ -541,10 +540,13 @@ export function startHostCompanion(config) {
     else if (typingScope === scope && now < typingUntil) nextState = "typing";
     else if (now - lastActivityAt > 75000) nextState = "sleeping";
 
-    pet.update({ state: nextState, locale: lastLocale });
-    perch.setAttribute("data-state", nextState);
+    if (perch.dataset.state !== nextState || pet.el.dataset.render !== "sprite" || petLocale !== lastLocale) {
+      pet.update({ state: nextState, locale: lastLocale });
+      perch.dataset.state = nextState;
+      petLocale = lastLocale;
+    }
 
-    const composer = findVisibleComposer(scope);
+    const composer = blocked ? null : findVisibleComposer(scope);
     if (!composer) {
       perch.setAttribute("data-hidden", "true");
     } else {
@@ -562,18 +564,23 @@ export function startHostCompanion(config) {
   function applyVisuals() {
     syncDomMarks();
     applyPaletteVars();
-    syncNavigatorRail();
-    updatePetPlacementAndState();
+    refreshVisuals();
   }
 
-  function scheduleRefresh() {
+  function refreshVisuals() {
+    const blocked = isOverlayBlockingChat();
+    syncNavigatorRail(blocked);
+    updatePetPlacementAndState(blocked);
+  }
+
+  function scheduleRefresh(event) {
+    if (event?.type !== "scroll" && event?.type !== "resize") turnsDirty = true;
     if (rafId !== null || api.signal.aborted || doc.hidden) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
       if (api.signal.aborted || doc.hidden) return;
       applyPaletteVars();
-      syncNavigatorRail();
-      updatePetPlacementAndState();
+      refreshVisuals();
     });
   }
 
@@ -612,20 +619,22 @@ export function startHostCompanion(config) {
   doc.addEventListener("scroll", scheduleRefresh, { capture: true, passive: true });
 
   const observer = new MutationObserver((records) => {
-    if (!doc.hidden && records.some(({ target }) =>
-      target !== overlayRoot && target !== styleEl && !overlayRoot.contains(target) && !styleEl.contains(target)
+    if (!doc.hidden && records.some(({ target, type }) =>
+      !overlayRoot.contains(target) && !styleEl.contains(target) &&
+      (type !== "characterData" || target.parentElement?.closest('[data-chat-flow-kind="user"], [data-chat-flow-kind="steering"]'))
     )) scheduleRefresh();
   });
   if (doc.body) {
     observer.observe(doc.body, {
       childList: true,
+      characterData: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ["data-split-focused", "data-split-session", "data-theme", "data-ds-dark-theme", "class", "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden", "aria-modal", "hidden"],
+      attributeFilter: ["data-chat-turn", "data-chat-flow-kind", "data-split-focused", "data-split-session", "data-theme", "data-ds-dark-theme", "class", "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden", "aria-modal", "hidden"],
     });
   }
   const tickInterval = setInterval(() => {
-    if (!api.signal.aborted && !doc.hidden) updatePetPlacementAndState();
+    if (!api.signal.aborted && !doc.hidden) updatePetPlacementAndState(isOverlayBlockingChat());
   }, 600);
 
   api.track(() => {

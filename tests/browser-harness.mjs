@@ -260,6 +260,18 @@ export async function runBrowserHarness() {
     }
     const rail = document.querySelector(".cs-nav-rail");
     assert(getComputedStyle(rail).display === "flex", "The turn outline is missing before Settings opens");
+    const prompt = document.querySelector('[data-chat-flow-kind="user"]');
+    prompt.firstChild.data = "Edited prompt";
+    await settle();
+    assert(rail.querySelector(".cs-nav-text").textContent === "Edited prompt", "Outline kept stale prompt text");
+    const more = prompt.cloneNode(true);
+    more.textContent = "Next prompt";
+    prompt.after(more);
+    await settle();
+    assert(rail.querySelectorAll(".cs-nav-tick").length === 2, "Added turn missing from outline");
+    more.remove();
+    await settle();
+    assert(rail.querySelectorAll(".cs-nav-tick").length === 1, "Removed turn remained in outline");
     const settingsButton = document.querySelector("#settings");
     settingsButton.ariaExpanded = "true";
     await settle();
