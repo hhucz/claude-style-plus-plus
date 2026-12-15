@@ -213,8 +213,28 @@ export function isWebDarkDocument(doc) {
   return Boolean(body.classList?.contains("ds-dark-theme"));
 }
 
+const turnSelector = '[data-chat-turn][data-chat-flow-kind="user"], [data-chat-turn][data-chat-flow-kind="steering"]';
+const composerSelector = "[data-composer-card], [data-composer-dock], [data-composer-input]";
+const modalSelector = '[role="dialog"][aria-modal="true"], [data-settings-dialog], [data-settings-page], [data-cx-region="settings"], [data-cx-region="extensions"], [data-cx-extension-page], [data-extension-page]';
+const conversationSelector = '[data-cx-region="conversation"]';
+const settingsSelector = 'button[aria-haspopup="dialog"]';
+const contextSelector = [
+  conversationSelector, composerSelector, modalSelector, "[data-split-pane]", ".console-root",
+  '[data-shortcut-modal="settings"]', 'button[aria-haspopup="dialog"]', "[data-chat-running]",
+  ".dsh-turn-mark-busy", "[data-approval-key]", "[data-question-key]", "[data-subagent]",
+  '[data-chat-flow-kind*="tool"]', '[data-chat-flow-kind*="subagent"]',
+  '[data-chat-flow-kind="error"]', "[data-error-state]", 'button[aria-label]',
+].join(", ");
+
+function containsMatch(nodes, selector) {
+  for (const node of nodes) {
+    if (node.nodeType === 1 && (node.matches(selector) || node.querySelector(selector))) return true;
+  }
+  return false;
+}
+
 function collectConversationTurns(doc) {
-  const nodes = doc.querySelectorAll('[data-chat-turn][data-chat-flow-kind="user"], [data-chat-turn][data-chat-flow-kind="steering"]');
+  const nodes = doc.querySelectorAll(turnSelector);
 
   const out = [];
   for (const node of nodes) {
@@ -242,6 +262,13 @@ export function startHostCompanion(config) {
   const splitPane = '[data-split-pane="true"]';
   let activeScope = null;
   let activeSession;
+  let activeState = null;
+  let session = api.session?.getActive?.();
+  let stateTimer;
+  let wakeAt = 0;
+  let visibleComposer = null;
+  let needsScan = true;
+  let bindingsDirty = true;
   let typingScope = null;
   let typingUntil = 0;
   let lastActivityAt = Date.now();
@@ -254,6 +281,7 @@ export function startHostCompanion(config) {
   let turnsDirty = true;
   let lastPaletteSignature = "";
   let rafId = null;
+  let resizePointer = null;
   let petLocale;
   let lastLocale = doc.documentElement?.lang || navigator.language || "en";
 
@@ -285,6 +313,7 @@ export function startHostCompanion(config) {
     reduceMotion: settings.reduceMotion,
     onClick: (_ev, side) => {
       lastActivityAt = Date.now();
+      updatePetState();
       const quip = pickText(QUIPS[quipIdx % QUIPS.length], lastLocale);
       quipIdx += 1;
       pet.poke(quip, side);
@@ -396,9 +425,7 @@ export function startHostCompanion(config) {
     for (const button of doc.querySelectorAll('button[aria-haspopup="dialog"][aria-expanded="true"]')) {
       if (/设置|Settings/iu.test(button.getAttribute("aria-label") ?? "")) return true;
     }
-    const modals = doc.querySelectorAll(
-      '[role="dialog"][aria-modal="true"], [data-settings-dialog], [data-settings-page], [data-cx-region="settings"], [data-cx-region="extensions"], [data-cx-extension-page], [data-extension-page]'
-    );
+    const modals = doc.querySelectorAll(modalSelector);
     for (const modal of modals) {
       const rect = modal.getBoundingClientRect();
       if (rect.width < 200 || rect.height < 160 || rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
@@ -410,6 +437,11 @@ export function startHostCompanion(config) {
 
   function syncNavigatorRail(blocked) {
     if (!settings.navigatorRail || blocked) {
+      if (!cachedTurns.length && navRail.style.display === "none") return;
+      if (lastTurnsSignature) {
+        navTicks.replaceChildren();
+        navDrawer.replaceChildren();
+      }
       navRail.style.display = "none";
       cachedTurns = [];
       turnsDirty = true;
@@ -496,28 +528,52 @@ export function startHostCompanion(config) {
     });
   }
 
-  function updatePetPlacementAndState(blocked) {
+  function scanPetContext(blocked) {
     lastLocale = doc.documentElement?.lang || navigator.language || "en";
     const scope = doc.querySelector(`${splitPane}[data-split-focused="true"]`) ??
       (doc.querySelector(splitPane) ? null : doc);
-    const session = scope?.dataset?.splitSession;
+    const sessionId = scope === doc ? session?.id : scope?.dataset?.splitSession;
     const now = Date.now();
-    if (scope !== activeScope || session !== activeSession) {
+    if (scope !== activeScope || sessionId !== activeSession) {
       if (scope === activeScope || typingScope !== scope) typingScope = null;
       activeScope = scope;
-      activeSession = session;
+      activeSession = sessionId;
       prevRunning = false;
       happyUntil = 0;
       lastApprovalNotifyAt = 0;
       lastActivityAt = now;
     }
-    if (!scope) {
-      perch.setAttribute("data-hidden", "true");
-      return;
+    const chat = scope === doc ? doc.querySelector(conversationSelector) ?? doc : scope;
+    const running = sessionId && sessionId === session?.id ? session.running : undefined;
+    activeState = chat ? detectState(chat, running) : null;
+    const next = chat && !blocked ? findVisibleComposer(chat) : null;
+    const element = next?.el ?? null;
+    if (visibleComposer !== element) {
+      if (visibleComposer) composerObserver.unobserve(visibleComposer);
+      visibleComposer = element;
+      if (visibleComposer) composerObserver.observe(visibleComposer);
     }
-    const info = detectState(scope);
+    updatePetState();
+    placePet(next?.rect);
+  }
 
-    if (info.approval && now - lastApprovalNotifyAt > 12000) {
+  function scheduleStateWake(deadline) {
+    if (deadline === wakeAt) return;
+    clearTimeout(stateTimer);
+    wakeAt = deadline;
+    if (!deadline) return;
+    stateTimer = setTimeout(() => {
+      wakeAt = 0;
+      if (!api.signal.aborted && !doc.hidden && resizePointer === null) updatePetState();
+    }, Math.max(0, deadline - Date.now()));
+  }
+
+  function updatePetState() {
+    const info = activeState;
+    if (!info) return scheduleStateWake(0);
+    const now = Date.now();
+
+    if (info.approval && now - lastApprovalNotifyAt >= 12000) {
       lastApprovalNotifyAt = now;
       playCue(settings.soundCue, "attention");
     }
@@ -537,21 +593,28 @@ export function startHostCompanion(config) {
     else if (info.conducting) nextState = "conducting";
     else if (info.running) nextState = "thinking";
     else if (now < happyUntil) nextState = "happy";
-    else if (typingScope === scope && now < typingUntil) nextState = "typing";
-    else if (now - lastActivityAt > 75000) nextState = "sleeping";
+    else if (typingScope === activeScope && now < typingUntil) nextState = "typing";
+    else if (now - lastActivityAt >= 75000) nextState = "sleeping";
+
+    let deadline = 0;
+    if (info.approval && settings.soundCue !== "off") deadline = lastApprovalNotifyAt + 12000;
+    else if (nextState === "happy") deadline = happyUntil;
+    else if (nextState === "typing") deadline = typingUntil;
+    else if (nextState === "idle") deadline = lastActivityAt + 75000;
+    scheduleStateWake(deadline);
 
     if (perch.dataset.state !== nextState || pet.el.dataset.render !== "sprite" || petLocale !== lastLocale) {
       pet.update({ state: nextState, locale: lastLocale });
       perch.dataset.state = nextState;
       petLocale = lastLocale;
     }
+  }
 
-    const composer = blocked ? null : findVisibleComposer(scope);
-    if (!composer) {
-      perch.setAttribute("data-hidden", "true");
+  function placePet(r) {
+    if (!r || !r.width || !r.height || r.bottom <= 0 || r.top >= window.innerHeight) {
+      if (perch.dataset.hidden !== "true") perch.dataset.hidden = "true";
     } else {
-      perch.setAttribute("data-hidden", "false");
-      const r = composer.rect;
+      if (perch.dataset.hidden !== "false") perch.dataset.hidden = "false";
       const perchW = perch.offsetWidth || 96;
       const perchH = perch.offsetHeight || 44;
       const left = Math.min(Math.max(12, r.right - perchW - 133), window.innerWidth - perchW - 12);
@@ -562,30 +625,44 @@ export function startHostCompanion(config) {
   }
 
   function applyVisuals() {
+    bindingsDirty = true;
+    turnsDirty = true;
     syncDomMarks();
     applyPaletteVars();
     refreshVisuals();
   }
 
+  let overlayBlocked = false;
+
   function refreshVisuals() {
-    const blocked = isOverlayBlockingChat();
-    syncNavigatorRail(blocked);
-    updatePetPlacementAndState(blocked);
+    needsScan = false;
+    if (bindingsDirty) watchChat();
+    overlayBlocked = isOverlayBlockingChat();
+    syncNavigatorRail(overlayBlocked);
+    scanPetContext(overlayBlocked);
   }
 
   function scheduleRefresh(event) {
-    if (event?.type !== "scroll" && event?.type !== "resize") turnsDirty = true;
-    if (rafId !== null || api.signal.aborted || doc.hidden) return;
+    if (event?.type !== "scroll") needsScan = true;
+    if (event?.type === "visibilitychange") bindingsDirty = true;
+    if (settings.navigatorRail && event?.type !== "scroll" && event?.type !== "resize") turnsDirty = true;
+    if (resizePointer !== null || rafId !== null || api.signal.aborted || doc.hidden) return;
     rafId = requestAnimationFrame(() => {
       rafId = null;
-      if (api.signal.aborted || doc.hidden) return;
-      applyPaletteVars();
-      refreshVisuals();
+      if (resizePointer !== null || api.signal.aborted || doc.hidden) return;
+      if (needsScan) {
+        applyPaletteVars();
+        refreshVisuals();
+      } else {
+        if (settings.navigatorRail && !overlayBlocked) syncNavigatorRail(false);
+        if (visibleComposer) placePet(visibleComposer.getBoundingClientRect());
+      }
     });
   }
 
   const onInputOrKey = (ev) => {
     lastActivityAt = Date.now();
+    if (perch.dataset.state === "sleeping") updatePetState();
     // Alt+ArrowUp / Alt+ArrowDown jumps between user turns cleanly
     if (ev.type === "keydown" && ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && cachedTurns.length > 0 && settings.navigatorRail) {
       if (ev.key === "ArrowUp") {
@@ -606,9 +683,31 @@ export function startHostCompanion(config) {
     ) {
       typingScope = target.closest(splitPane) ?? doc;
       typingUntil = Date.now() + 1800;
-      scheduleRefresh();
+      updatePetState();
     }
   };
+
+  // The host captures these handles. Measure the settled chat once, not every intermediate width.
+  function beginResize(event) {
+    if (event.button !== 0 || resizePointer !== null) return;
+    if (event.target.closest?.('[data-width-handle], [data-side="sidebar"], [data-side="rightbar"]')) {
+      resizePointer = event.pointerId;
+    }
+  }
+
+  function endResize(event) {
+    if (resizePointer === null || (event.pointerId != null && event.pointerId !== resizePointer)) return;
+    resizePointer = null;
+    scheduleRefresh();
+  }
+
+  const capture = { capture: true, signal: api.signal };
+  doc.addEventListener("pointerdown", beginResize, capture);
+  doc.addEventListener("pointerup", endResize, capture);
+  doc.addEventListener("pointercancel", endResize, capture);
+  doc.addEventListener("lostpointercapture", endResize, capture);
+  window.addEventListener("blur", endResize, { signal: api.signal });
+  doc.addEventListener("visibilitychange", endResize, { signal: api.signal });
 
   doc.addEventListener("input", onInputOrKey, true);
   doc.addEventListener("visibilitychange", scheduleRefresh);
@@ -618,24 +717,116 @@ export function startHostCompanion(config) {
   window.addEventListener("resize", scheduleRefresh, { passive: true });
   doc.addEventListener("scroll", scheduleRefresh, { capture: true, passive: true });
 
+  const composerObserver = new ResizeObserver(() => scheduleRefresh({ type: "resize" }));
+  composerObserver.observe(perch);
+  function affectsChat(record) {
+    const { target, type, attributeName } = record;
+    if (type === "childList") {
+      return containsMatch(record.addedNodes, contextSelector) || containsMatch(record.removedNodes, contextSelector);
+    }
+    if (attributeName === "class") {
+      return target === doc.body || target.matches(contextSelector) || target.contains(visibleComposer) ||
+        /(?:^|\s)(?:console-root|dsh-turn-mark-busy)(?:\s|$)/.test(record.oldValue);
+    }
+    if (attributeName === "style") {
+      return target.matches(modalSelector) || target.matches(composerSelector);
+    }
+    return true;
+  }
+
   const observer = new MutationObserver((records) => {
-    if (!doc.hidden && records.some(({ target, type }) =>
-      !overlayRoot.contains(target) && !styleEl.contains(target) &&
-      (type !== "characterData" || target.parentElement?.closest('[data-chat-flow-kind="user"], [data-chat-flow-kind="steering"]'))
+    if (resizePointer !== null || doc.hidden || (rafId !== null && needsScan && (!settings.navigatorRail || turnsDirty))) return;
+    if (records.some(record =>
+      !overlayRoot.contains(record.target) && !styleEl.contains(record.target) && affectsChat(record)
     )) scheduleRefresh();
   });
-  if (doc.body) {
-    observer.observe(doc.body, {
-      childList: true,
-      characterData: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["data-chat-turn", "data-chat-flow-kind", "data-split-focused", "data-split-session", "data-theme", "data-ds-dark-theme", "class", "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden", "aria-modal", "hidden"],
-    });
+  const outlineObserver = new MutationObserver(records => {
+    if (resizePointer !== null || doc.hidden || turnsDirty) return;
+    for (const record of records) {
+      const el = record.type === "characterData" ? record.target.parentElement : record.target;
+      if (record.type === "attributes" || el?.closest(turnSelector) ||
+          containsMatch(record.addedNodes, turnSelector) || containsMatch(record.removedNodes, turnSelector)) {
+        turnsDirty = true;
+        scheduleRefresh({ type: "scroll" });
+        break;
+      }
+    }
+  });
+
+  const chatOptions = {
+    childList: true, subtree: true, attributeOldValue: true,
+    attributeFilter: [
+      "data-chat-flow-kind", "data-split-focused", "data-split-session", "class", "style",
+      "data-chat-running", "data-approval-key", "data-question-key", "aria-expanded", "aria-hidden",
+      "aria-modal", "hidden", "aria-label", "aria-haspopup", "data-error-state", "data-subagent",
+      "data-split-pane", "data-composer-card", "data-composer-dock", "data-composer-input", "role",
+    ],
+  };
+  const outlineOptions = {
+    childList: true, subtree: true, characterData: true,
+    attributeFilter: ["data-chat-turn", "data-chat-flow-kind", "hidden"],
+  };
+  // Watch the path to each chat, not every descendant of the application shell.
+  const shellObserver = new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === "childList") {
+        if (!containsMatch(record.addedNodes, contextSelector) &&
+            !containsMatch(record.removedNodes, contextSelector) &&
+            !(settings.navigatorRail && (containsMatch(record.addedNodes, turnSelector) ||
+              containsMatch(record.removedNodes, turnSelector)))) continue;
+        bindingsDirty = true;
+      }
+      scheduleRefresh();
+    }
+  });
+  const shellOptions = {
+    childList: true,
+    attributeFilter: ["class", "data-theme", "data-ds-dark-theme", "data-split-focused", "data-split-session", "hidden"],
+  };
+
+  function watchChat() {
+    bindingsDirty = false;
+    observer.disconnect();
+    shellObserver.disconnect();
+    outlineObserver.disconnect();
+    shellObserver.observe(doc.body, shellOptions);
+    const roots = doc.querySelectorAll(conversationSelector);
+    const regions = roots.length ? roots : doc.querySelectorAll("main, [data-split-pane]");
+    for (const region of regions) {
+      for (let parent = region.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+        shellObserver.observe(parent, shellOptions);
+      }
+      observer.observe(region, chatOptions);
+      if (settings.navigatorRail) outlineObserver.observe(region, outlineOptions);
+    }
+    if (!roots.length) {
+      const app = doc.querySelector('[data-cx-region="app"]');
+      if (app) shellObserver.observe(app, { childList: true, subtree: true });
+    }
+    if (!regions.length) {
+      if (settings.navigatorRail) {
+        for (const turn of doc.querySelectorAll(turnSelector)) outlineObserver.observe(turn, outlineOptions);
+      }
+      for (const el of doc.querySelectorAll(composerSelector)) observer.observe(el, chatOptions);
+    }
+    for (const el of doc.querySelectorAll(`${settingsSelector}, ${modalSelector}`)) {
+      if (el.closest(conversationSelector)) continue;
+      shellObserver.observe(el, { attributeFilter: ["aria-expanded", "aria-modal", "hidden", "class", "style"] });
+      for (let parent = el.parentElement; parent && parent !== doc.body; parent = parent.parentElement) {
+        shellObserver.observe(parent, shellOptions);
+      }
+    }
   }
-  const tickInterval = setInterval(() => {
-    if (!api.signal.aborted && !doc.hidden) updatePetPlacementAndState(isOverlayBlockingChat());
-  }, 600);
+
+  if (api.session?.onChange) {
+    const unsubscribe = api.session.onChange(next => {
+      if (session?.id === next?.id && session?.running === next?.running) return;
+      if (session?.id !== next?.id) bindingsDirty = true;
+      session = next;
+      scheduleRefresh();
+    });
+    api.track(unsubscribe);
+  }
 
   api.track(() => {
     doc.removeEventListener("input", onInputOrKey, true);
@@ -646,7 +837,10 @@ export function startHostCompanion(config) {
     window.removeEventListener("resize", scheduleRefresh);
     doc.removeEventListener("scroll", scheduleRefresh, { capture: true });
     observer.disconnect();
-    clearInterval(tickInterval);
+    composerObserver.disconnect();
+    shellObserver.disconnect();
+    outlineObserver.disconnect();
+    clearTimeout(stateTimer);
     if (rafId !== null) cancelAnimationFrame(rafId);
     pet.destroy();
     activeMarks.clear();

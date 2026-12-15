@@ -1,15 +1,14 @@
 // CH Web native extension entry (`web` capability).
 import { startHostCompanion } from "../shared/host-engine.mjs";
 
-export function detectWebHostState(doc) {
-  const running = Boolean(
-    doc.querySelector('[data-chat-running="true"], [data-chat-running=""], .dsh-turn-mark-busy, button[aria-label*="Stop"], button[aria-label*="停止"], button[aria-label*="中断"]')
+export function detectWebHostState(scope, sessionRunning) {
+  const has = selector => scope.matches?.(selector) || Boolean(scope.querySelector(selector));
+  const running = sessionRunning ?? has(
+    '[data-chat-running="true"], [data-chat-running=""], .dsh-turn-mark-busy, button[aria-label*="Stop"], button[aria-label*="停止"], button[aria-label*="中断"]'
   );
-  const approval = Boolean(doc.querySelector("[data-approval-key], [data-question-key]"));
-  const conducting = Boolean(
-    running && doc.querySelector('[data-subagent], [data-chat-flow-kind*="tool"], [data-chat-flow-kind*="subagent"]')
-  );
-  const error = Boolean(doc.querySelector('[data-chat-flow-kind="error"], [data-error-state="true"]'));
+  const approval = has("[data-approval-key], [data-question-key]");
+  const conducting = running && has('[data-subagent], [data-chat-flow-kind*="tool"], [data-chat-flow-kind*="subagent"]');
+  const error = has('[data-chat-flow-kind="error"], [data-error-state="true"]');
   return { running, conducting, approval, error };
 }
 

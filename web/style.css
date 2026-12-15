@@ -608,7 +608,7 @@ html[data-cx-ext-claude-style-plus-plus-preset-rose] body.ds-dark-theme {
 }
 
 /* Browser surface craft: selection, caret, prose links & tabular figures */
-html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-preset-off]) ::selection {
+html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-preset-off]) body::selection {
   background: color-mix(in srgb, var(--dsw-alias-brand-primary, #D97757) 22%, transparent);
   color: inherit;
 }
@@ -684,7 +684,7 @@ html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-pl
 
 /* Turn entrance & quiet editorial breathing state */
 html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-reduced-motion]) [data-chat-turn][data-chat-flow-kind] {
-  animation: cs-web-turn-in 240ms var(--cs-ease-out, cubic-bezier(0.16, 1, 0.3, 1)) both;
+  animation: cs-web-turn-in 240ms var(--cs-ease-out, cubic-bezier(0.16, 1, 0.3, 1));
 }
 html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-reduced-motion]) [data-chat-running="true"],
 html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-reduced-motion]) .dsh-turn-mark-busy {
@@ -738,9 +738,11 @@ html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-pl
 }
 
 /* Thin rounded scrollbars tinted to palette */
+html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-preset-off]) body {
+  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary, #91888B) 36%, transparent) transparent;
+}
 html[data-cx-ext-claude-style-plus-plus-active]:not([data-cx-ext-claude-style-plus-plus-preset-off]) * {
   scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--dsw-alias-label-tertiary, #91888B) 36%, transparent) transparent;
 }
 
 @media (prefers-reduced-motion: reduce) {
